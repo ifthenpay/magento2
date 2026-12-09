@@ -65,7 +65,8 @@ class ReturnIfthenpaygatewayCtrl extends Action
 
     public function execute()
     {
-        // the return controler does only set the order as pending, or canceled. payment verification is done through callback
+        // the return controller never changes order or payment state: it is reachable by anyone, so it only shows a message.
+        // payment verification is done through callback and unpaid orders are canceled by the cron
         try {
             $requestData = $this->getRequest()->getParams();
             $storedPaymentData = $this->ifthenpaygatewayService->getPaymentByRequestData($requestData);
@@ -82,22 +83,16 @@ class ReturnIfthenpaygatewayCtrl extends Action
                     $this->messageManager->addSuccessMessage(__('Payment concluded with success, awaiting verification.'));
                 } else if ($paymentStatus === ConfigVars::IFTHENPAYGATEWAY_CANCEL_STATUS) {
 
-                    $storedPaymentData['status'] = ConfigVars::DB_STATUS_CANCELED;
-                    $this->ifthenpaygatewayService->setData($storedPaymentData)->save();
-                    $this->handleCancel($storedPaymentData['transaction_id']);
                     $this->messageManager->addErrorMessage(__('Payment by Ifthenpay Gateway canceled.'));
                     $this->logger->info('Ifthenpay Gateway Callback', [
-                        'info' => 'payment canceled by user',
+                        'info' => 'return with cancel/error status, order left untouched',
                         'paymentStatus' => $paymentStatus
                     ]);
                 } else if ($paymentStatus === ConfigVars::IFTHENPAYGATEWAY_ERROR_STATUS) {
 
-                    $storedPaymentData['status'] = ConfigVars::DB_STATUS_CANCELED;
-                    $this->ifthenpaygatewayService->setData($storedPaymentData)->save();
-                    $this->handleCancel($storedPaymentData['transaction_id']);
                     $this->messageManager->addErrorMessage(__('Error, payment by Ifthenpay Gateway failed.'));
                     $this->logger->info('Ifthenpay Gateway Callback', [
-                        'info' => 'payment canceled by user',
+                        'info' => 'return with cancel/error status, order left untouched',
                         'paymentStatus' => $paymentStatus
                     ]);
                 }
@@ -109,23 +104,5 @@ class ReturnIfthenpaygatewayCtrl extends Action
             $this->messageManager->addErrorMessage(__('An error ocurred while redirecting to store, please contact the store admin.'));
         }
         return $this->resultFactory->create(ResultFactory::TYPE_REDIRECT)->setPath('checkout/onepage/success');
-    }
-
-
-    private function handleCancel($transactionId)
-    {
-        $payment = $this->_order->getPayment();
-        $payment->setPreparedMessage(__('Payment canceled'));
-        $payment->setParentTransactionId($transactionId);
-        $payment->registerVoidNotification();
-        $trans = $this->_builderInterface;
-        $trans->setPayment($payment)
-            ->setOrder($this->_order)
-            ->setTransactionId($transactionId)
-            ->setFailSafe(true)
-            ->build(\Magento\Sales\Model\Order\Payment\Transaction::TYPE_VOID);
-        $this->_order->setState(Order::STATE_CANCELED);
-        $this->_order->setStatus($this->_order->getConfig()->getStateDefaultStatus(Order::STATE_CANCELED));
-        $this->_orderRepository->save($this->_order);
     }
 }
